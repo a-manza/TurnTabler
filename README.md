@@ -15,8 +15,11 @@ Capture analog audio from a turntable and stream it to Sonos speakers via USB au
 
 **Ubuntu/Debian:**
 ```bash
-sudo apt-get install -y libasound2-dev
+sudo apt-get install -y libasound2-dev alsa-utils
+sudo usermod -aG audio $USER   # then log out and back in
 ```
+
+Without the `audio` group membership, `/dev/snd/*` device nodes are unreadable and USB audio interfaces will appear undetected (`arecord -l` / `turntabler list` report no soundcards found) even though the kernel driver sees the hardware — this is a permissions issue, not a missing driver.
 
 ### Python Package
 
@@ -28,6 +31,25 @@ cd turntabler
 uv venv && source .venv/bin/activate
 uv pip install -e .
 ```
+
+### Firewall (UFW)
+
+If UFW is enabled (`sudo ufw status`), its default-deny inbound policy blocks Sonos from reaching this machine, even though `libasound`/USB detection works fine — this shows up as "Sonos speaker not found" rather than a USB problem.
+
+Two things need inbound access from your LAN:
+- **The WAV streaming server** (default TCP port `5901`, see `--port`) — Sonos connects inbound to fetch `/stream.wav`. Always required.
+- **SSDP discovery replies** (UDP) — required for plain `turntabler stream` (no `--sonos-ip`) to auto-discover your speaker. SoCo doesn't bind a fixed local port for this, so replies land on a random ephemeral port each run and can't be pinned to a single port rule — instead, allow the whole ephemeral range (check yours with `cat /proc/sys/net/ipv4/ip_local_port_range`).
+
+**Recommended:** scope both rules to your LAN subnet instead of allowing the whole subnet unrestricted access to every port on the machine:
+
+```bash
+sudo ufw allow from 192.168.86.0/24 to any port 5901 proto tcp
+sudo ufw allow from 192.168.86.0/24 to any port 32768:60999 proto udp
+```
+
+Replace `192.168.86.0/24` with your actual LAN subnet and `5901` with your `--port` value if overridden. This keeps auto-discovery working (no need to remember/hardcode speaker IPs) while leaving every other port on the machine (SSH, other dev services, etc.) still protected by UFW's default-deny from LAN devices you don't control.
+
+**Tighter still:** if you don't mind hardcoding your speaker's IP, pass `--sonos-ip` explicitly — this bypasses SSDP discovery entirely (`streaming.py` calls `SoCo(sonos_ip)` directly), so you only need the TCP rule above and can skip the UDP one.
 
 ---
 
