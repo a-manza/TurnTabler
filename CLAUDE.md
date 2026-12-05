@@ -72,7 +72,21 @@ Sonos Speaker (Native Protocol)
 Lossless Playback (48kHz/16-bit PCM)
 ```
 
-### Core Modules (7 files)
+### Web Controller (always on) vs Stream (on demand)
+```
+Phone/iPad ── tailscale serve :8443 ──> turntabler web (127.0.0.1:8080, web.py + web/dist)
+                                            │ Popen / SIGINT
+                                            ▼
+                                        turntabler stream --sonos-ip <coordinator>  (:5901)
+                                            ├── /stream.wav   → Sonos
+                                            ├── /level        → silence auto-stop, level meter
+                                            └── /snippet.wav  → Shazam (now playing)
+```
+- **Subprocess, never in-process.** `TurnTablerStreamer` is single-use: its uvicorn server can't be stopped and cleanup runs only on the KeyboardInterrupt path. Each Start is a fresh process; SIGINT runs that cleanup (stop Sonos, close ALSA).
+- **SIGTERM when Sonos switched source.** It skips `sonos.stop()`, so the user's other source keeps playing.
+- **Never read `/stream.wav` from the controller.** All clients share one consuming deque, so a second reader steals audio from Sonos. Use `/level` and `/snippet.wav`, which read a separate 10 s tap.
+
+### Core Modules (8 files)
 
 | File | Purpose |
 |------|---------|
@@ -83,6 +97,9 @@ Lossless Playback (48kHz/16-bit PCM)
 | `usb_audio.py` | USB device detection & enumeration |
 | `usb_audio_capture.py` | ALSA capture wrapper (pyalsaaudio) |
 | `diagnostics.py` | Streaming performance metrics & analysis |
+| `web.py` | Web controller: start/stop child stream, speakers, volume, auto-stop, Shazam |
+
+`web/` holds the Svelte 5 + Tailwind v4 + shadcn-svelte UI (`App.svelte` is the whole app; components in `web/src/lib/components/ui`). Mobile-first (phone/iPad), installable to the home screen.
 
 ---
 
@@ -93,7 +110,7 @@ Lossless Playback (48kHz/16-bit PCM)
 ```bash
 ✅ uv add <package>              # Correct: Updates pyproject.toml + installs
 ❌ uv pip install <package>      # Wrong: Only installs, missing from pyproject.toml
-✅ uv pip install -e .            # Correct: Editable install (for development)
+✅ uv sync                        # Correct: Installs deps + `turntabler` command (editable)
 ```
 
 **Why:** All dependencies must be in `pyproject.toml` for reproducible builds and clean deployments.
@@ -105,6 +122,7 @@ Lossless Playback (48kHz/16-bit PCM)
 
 ### Testing
 ```bash
+uv run pytest tests/test_web.py   # Controller + /level,/snippet tap (no Sonos needed)
 turntabler test quick    # 30-second connectivity test
 turntabler test full     # 10-minute extended validation
 uvx ruff check          # Linting check
@@ -118,6 +136,7 @@ turntabler stream --sonos-ip 192.168.1.x   # Specify Sonos speaker
 turntabler stream --debug                  # Enable streaming diagnostics
 turntabler stream --debug --debug-interval 30  # Diagnostics every 30s
 turntabler list                            # List USB audio devices
+turntabler web                             # Web remote on 127.0.0.1:8080
 ```
 
 ### Code Quality Standards ⚠️ CRITICAL
@@ -232,6 +251,7 @@ FastAPI HTTP server for WAV streaming:
 - Infinite WAV header (0xFFFFFFFF)
 - Chunked transfer encoding
 - `/stream.wav` endpoint for Sonos
+- `/level` (dBFS of last 1s) and `/snippet.wav` (last 10s), read from a separate tap
 - Producer-consumer buffer (~500ms jitter absorption)
 - `start_producer()`, `prefill_buffer()`, `stop_producer()`
 
@@ -247,6 +267,13 @@ Entry point (`turntabler` command):
 - `test_quick()` - 30s validation
 - `test_full()` - Extended test
 - `list_devices()` - USB enumeration
+- `web()` - Web controller
+
+### web.py - Web Controller
+- `start_stream()` / `stop_stream()` - child process lifecycle
+- `tick()` - watchdog every 5s: child health, silence auto-stop, Sonos source check, recognition
+- `discover_speakers()` - one entry per group, addressed by coordinator
+- Env: `TT_SILENCE_DBFS`, `TT_SILENCE_MINUTES`, `TT_STREAM_ARGS`, `TT_STREAM_PORT`, `TT_WEB_DIST`
 
 ### diagnostics.py - StreamingDiagnostics
 Performance metrics and analysis:

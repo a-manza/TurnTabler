@@ -29,7 +29,7 @@ Requires Python 3.13+ and `uv` package manager:
 git clone https://github.com/yourusername/turntabler
 cd turntabler
 uv venv && source .venv/bin/activate
-uv pip install -e .
+uv sync
 ```
 
 ### Firewall (UFW)
@@ -77,6 +77,9 @@ turntabler test full
 
 # List available USB audio devices
 turntabler list
+
+# Web remote for phone/iPad: start/stop, speaker, volume, now playing
+turntabler web
 ```
 
 ### Examples
@@ -90,6 +93,31 @@ turntabler stream --file tests/fixtures/test-loop.wav
 
 # Run extended stability test (30 minutes)
 turntabler test full --duration 1800
+```
+
+---
+
+## Web Remote
+
+`turntabler web` serves a mobile-first control page on `127.0.0.1:8080`. It is meant to stay up all the time (as a systemd user unit, exposed with `tailscale serve`; see the `apps/turntabler` deploy in acreserve). It offers:
+
+- **Start / Stop**: runs `turntabler stream --sonos-ip <group coordinator>` as a child process, and stops it with SIGINT so Sonos is stopped and the USB device released.
+- **Play on**: choose the Sonos group from discovered speakers.
+- **Volume / mute**: group volume, applied to the coordinator.
+- **Now playing**: every minute, and whenever sound returns after a gap between tracks, the last 10 s of audio go to Shazam (via `shazamio`).
+- **Auto-stop** in three cases:
+  - after `TT_SILENCE_MINUTES` (default 10) below `TT_SILENCE_DBFS` (default -50)
+  - when the Sonos group switches to another source; the other source keeps playing
+  - when the controller shuts down
+
+Environment knobs: `TT_SILENCE_DBFS`, `TT_SILENCE_MINUTES`, `TT_STREAM_ARGS` (extra `turntabler stream` args, e.g. `--device ...`), `TT_STREAM_PORT` (default 5901).
+
+UI development (Svelte 5 + Tailwind v4 + shadcn-svelte):
+
+```bash
+turntabler web                 # API on :8080
+cd web && npm install && npm run dev   # UI with hot reload, proxies /api to :8080
+npm run build                  # web/dist, served by `turntabler web`
 ```
 
 ---
@@ -134,6 +162,7 @@ Lossless playback (48kHz/16-bit PCM)
 uv add <package>
 
 # Run tests
+uv run pytest tests/test_web.py   # controller + level/snippet tap (no Sonos needed)
 turntabler test quick    # 30s validation
 turntabler test full     # 10min validation
 
@@ -145,7 +174,7 @@ uvx ruff check
 
 - **Dependencies:** Always use `uv add <package>` (updates pyproject.toml)
 - **Never:** `uv pip install <package>` (missing from pyproject.toml)
-- **Except:** `uv pip install -e .` is correct for editable package install
+- **Install:** `uv sync` installs dependencies and the `turntabler` command (editable)
 
 ---
 

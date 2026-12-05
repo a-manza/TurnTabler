@@ -344,7 +344,10 @@ class TurnTablerStreamer:
         # Create FastAPI app
         app = self.server.app
 
-        config = uvicorn.Config(app, host=self.host, port=self.port, log_level="info")
+        # No access log: the web controller polls /level every few seconds.
+        config = uvicorn.Config(
+            app, host=self.host, port=self.port, log_level="info", access_log=False
+        )
         server = uvicorn.Server(config)
 
         # Run in background thread

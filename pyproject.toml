@@ -9,7 +9,17 @@ dependencies = [
     "fastapi[standard]",
     "pyalsaaudio>=0.10.0",
     "typer>=0.12.0",
+    "shazamio>=0.9.0",
 ]
 
 [project.scripts]
 turntabler = "turntabler.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

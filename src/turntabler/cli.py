@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import Optional
 
 import typer
+import uvicorn
 from typing_extensions import Annotated
 
 from turntabler.streaming import TurnTablerStreamer
 from turntabler.usb_audio import USBAudioDeviceManager, detect_usb_audio_device
+from turntabler.web import app as web_app
 
 # Create Typer app
 app = typer.Typer(
@@ -348,6 +350,26 @@ def test_full(
         typer.echo()
         typer.secho(f"✗ Test failed: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1)
+
+
+@app.command()
+def web(
+    host: Annotated[
+        str, typer.Option("--host", help="Bind address (front it with tailscale serve)")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Port")] = 8080,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="Enable debug logging")
+    ] = False,
+):
+    """
+    Run the web controller: start/stop streaming, pick a speaker, set volume.
+
+    Always-on and lightweight. Streaming itself runs as a child
+    `turntabler stream` process only while started from the UI.
+    """
+    setup_logging(verbose, False)
+    uvicorn.run(web_app, host=host, port=port, log_level="info", access_log=False)
 
 
 @app.command("list")

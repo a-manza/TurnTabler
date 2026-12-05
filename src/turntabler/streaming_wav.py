@@ -9,40 +9,44 @@ Supports both file-based streaming (POC) and real-time USB audio capture.
 
 import asyncio
 import logging
+import math
 import struct
 import threading
 import time
+from array import array
 from collections import deque
 from typing import Any, AsyncGenerator, Optional
 
 from fastapi import FastAPI, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from turntabler.audio_source import AudioFormat
 from turntabler.diagnostics import StreamingDiagnostics
 
 logger = logging.getLogger(__name__)
 
+INFINITE = 0xFFFFFFFF
+RECENT_SECONDS = 10  # Audio kept for /snippet.wav (song recognition)
 
-def generate_wav_header(wav_format: AudioFormat, infinite: bool = True) -> bytes:
+
+def generate_wav_header(wav_format: AudioFormat, data_size: int = INFINITE) -> bytes:
     """
     Generate WAV file header.
 
     Args:
         wav_format: Audio format specification
-        infinite: Use infinite size (0xFFFFFFFF) for streaming
+        data_size: PCM byte count, or INFINITE (0xFFFFFFFF) for continuous streams
 
     Returns:
         WAV header bytes (44 bytes)
     """
-    # Use maximum value for infinite streams
-    data_size = 0xFFFFFFFF if infinite else 0
+    riff_size = INFINITE if data_size == INFINITE else 36 + data_size
 
     header = b""
 
     # RIFF header
     header += b"RIFF"
-    header += struct.pack("<I", data_size)  # File size - 8
+    header += struct.pack("<I", riff_size)  # File size - 8
     header += b"WAVE"
 
     # fmt chunk
@@ -100,6 +104,12 @@ class WAVStreamingServer:
         self._producer_thread: Optional[threading.Thread] = None
         self._stop_producer = threading.Event()
         self._buffer_ready = threading.Event()
+
+        # Tap of the most recent audio for /level and /snippet.wav. Separate from
+        # the producer-consumer buffer, whose chunks are consumed by Sonos.
+        self._recent: deque = deque()
+        self._recent_bytes = 0
+        self._recent_max_bytes = RECENT_SECONDS * self.wav_format.byte_rate
 
         self.app = FastAPI(title="TurnTabler WAV Streaming Server")
         self._setup_routes()
@@ -160,6 +170,10 @@ class WAVStreamingServer:
             with self._buffer_lock:
                 self._buffer.append(chunk)
                 buffer_len = len(self._buffer)
+                self._recent.append(chunk)
+                self._recent_bytes += len(chunk)
+                while self._recent_bytes - len(self._recent[0]) >= self._recent_max_bytes:
+                    self._recent_bytes -= len(self._recent.popleft())
 
             # Signal that buffer has data (for initial pre-fill)
             if buffer_len >= self.buffer_size and not self._buffer_ready.is_set():
@@ -193,6 +207,22 @@ class WAVStreamingServer:
             logger.error(f"Buffer fill timeout after {timeout}s")
             return False
 
+    def recent_audio(self, seconds: float) -> bytes:
+        """Return up to the last `seconds` of captured PCM, frame-aligned."""
+        with self._buffer_lock:
+            pcm = b"".join(self._recent)
+        n = int(seconds * self.wav_format.byte_rate)
+        n -= n % self.wav_format.block_align
+        return pcm[-n:] if n < len(pcm) else pcm
+
+    def level_dbfs(self, seconds: float = 1.0) -> float:
+        """RMS level of the last `seconds` of audio in dBFS (-120 when empty)."""
+        samples = array("h", self.recent_audio(seconds))  # little-endian host assumed
+        if not samples:
+            return -120.0
+        rms = math.sqrt(math.sumprod(samples, samples) / len(samples))
+        return max(-120.0, 20 * math.log10(rms / 32768)) if rms else -120.0
+
     def _setup_routes(self):
         """Setup FastAPI routes."""
 
@@ -210,6 +240,18 @@ class WAVStreamingServer:
                 },
                 "stream_name": self.stream_name,
             }
+
+        @self.app.get("/level")
+        async def level():
+            """Signal level of the last second of captured audio."""
+            return {"dbfs": round(await asyncio.to_thread(self.level_dbfs), 1)}
+
+        @self.app.get("/snippet.wav")
+        async def snippet():
+            """The last ~10 seconds of captured audio as a finite WAV file."""
+            pcm = await asyncio.to_thread(self.recent_audio, RECENT_SECONDS)
+            header = generate_wav_header(self.wav_format, data_size=len(pcm))
+            return Response(header + pcm, media_type="audio/wav")
 
         @self.app.get("/stream.wav")
         async def stream_wav(request: Request):
@@ -239,7 +281,7 @@ class WAVStreamingServer:
             WAV header followed by continuous PCM data chunks from buffer
         """
         # Send WAV header first
-        header = generate_wav_header(self.wav_format, infinite=True)
+        header = generate_wav_header(self.wav_format)
         yield header
         logger.info("WAV header sent (infinite size)")
 

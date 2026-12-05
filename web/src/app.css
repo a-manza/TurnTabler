@@ -1,0 +1,74 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn-svelte/tailwind.css";
+@import "@fontsource-variable/archivo/wdth.css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+	/* Inner-sleeve palette: midnight indigo paper, warm label ink, mustard label. */
+	--background: oklch(0.235 0.035 268);
+	--foreground: oklch(0.93 0.025 85);
+	--card: oklch(0.275 0.038 268);
+	--card-foreground: oklch(0.93 0.025 85);
+	--popover: oklch(0.285 0.04 268);
+	--popover-foreground: oklch(0.93 0.025 85);
+	--primary: oklch(0.82 0.135 84);
+	--primary-foreground: oklch(0.22 0.04 268);
+	--secondary: oklch(0.31 0.04 268);
+	--secondary-foreground: oklch(0.93 0.025 85);
+	--muted: oklch(0.32 0.038 268);
+	--muted-foreground: oklch(0.7 0.03 268);
+	--accent: oklch(0.34 0.045 268);
+	--accent-foreground: oklch(0.93 0.025 85);
+	--destructive: oklch(0.7 0.17 28);
+	--border: oklch(0.93 0.025 85 / 12%);
+	--input: oklch(0.93 0.025 85 / 16%);
+	--ring: oklch(0.82 0.135 84 / 60%);
+	--vinyl: oklch(0.14 0.008 268);
+	--vinyl-groove: oklch(0.2 0.01 268);
+	--radius: 0.875rem;
+}
+
+@theme inline {
+	--font-sans: 'Archivo Variable', system-ui, sans-serif;
+	--color-vinyl: var(--vinyl);
+	--color-vinyl-groove: var(--vinyl-groove);
+	--color-ring: var(--ring);
+	--color-input: var(--input);
+	--color-border: var(--border);
+	--color-destructive: var(--destructive);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-accent: var(--accent);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-muted: var(--muted);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-secondary: var(--secondary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-primary: var(--primary);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-popover: var(--popover);
+	--color-card-foreground: var(--card-foreground);
+	--color-card: var(--card);
+	--color-foreground: var(--foreground);
+	--color-background: var(--background);
+	--radius-sm: calc(var(--radius) * 0.6);
+	--radius-md: calc(var(--radius) * 0.8);
+	--radius-lg: var(--radius);
+	--radius-xl: calc(var(--radius) * 1.4);
+	--radius-2xl: calc(var(--radius) * 1.8);
+	--radius-3xl: calc(var(--radius) * 2.2);
+	--radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+	}
+	body {
+		@apply bg-background text-foreground;
+	}
+	html {
+		@apply font-sans;
+	}
+}
