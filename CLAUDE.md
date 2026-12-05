@@ -271,9 +271,9 @@ Entry point (`turntabler` command):
 
 ### web.py - Web Controller
 - `start_stream()` / `stop_stream()` - child process lifecycle
-- `tick()` - watchdog every 5s: child health, silence auto-stop, Sonos source check, recognition
+- `tick()` - watchdog every 5s: child health, silence auto-stop, Sonos source check, recognition (also 10s after a track gap, read from `/level` `floor_dbfs`)
 - `discover_speakers()` - one entry per group, addressed by coordinator
-- Env: `TT_SILENCE_DBFS`, `TT_SILENCE_MINUTES`, `TT_STREAM_ARGS`, `TT_STREAM_PORT`, `TT_WEB_DIST`
+- Env: `TT_SILENCE_DBFS`, `TT_SILENCE_MINUTES`, `TT_RECOGNIZE_SECONDS`, `TT_STREAM_ARGS`, `TT_STREAM_PORT`, `TT_WEB_DIST`
 
 ### diagnostics.py - StreamingDiagnostics
 Performance metrics and analysis:

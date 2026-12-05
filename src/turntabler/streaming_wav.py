@@ -66,6 +66,15 @@ def generate_wav_header(wav_format: AudioFormat, data_size: int = INFINITE) -> b
     return header
 
 
+def dbfs(pcm: bytes) -> float:
+    """RMS level of 16-bit PCM in dBFS (-120 when empty or silent)."""
+    samples = array("h", pcm)  # little-endian host assumed
+    if not samples:
+        return -120.0
+    rms = math.sqrt(math.sumprod(samples, samples) / len(samples))
+    return max(-120.0, 20 * math.log10(rms / 32768)) if rms else -120.0
+
+
 class WAVStreamingServer:
     """
     FastAPI server for streaming WAV audio to Sonos.
@@ -217,11 +226,18 @@ class WAVStreamingServer:
 
     def level_dbfs(self, seconds: float = 1.0) -> float:
         """RMS level of the last `seconds` of audio in dBFS (-120 when empty)."""
-        samples = array("h", self.recent_audio(seconds))  # little-endian host assumed
-        if not samples:
-            return -120.0
-        rms = math.sqrt(math.sumprod(samples, samples) / len(samples))
-        return max(-120.0, 20 * math.log10(rms / 32768)) if rms else -120.0
+        return dbfs(self.recent_audio(seconds))
+
+    def floor_dbfs(self, seconds: float = 5.0, window: float = 0.25) -> float:
+        """
+        Quietest `window` of the last `seconds`, in dBFS. Catches the short gaps
+        between tracks that a 1 s average sampled every few seconds misses.
+        """
+        pcm = self.recent_audio(seconds)
+        size = int(window * self.wav_format.byte_rate)
+        size -= size % self.wav_format.block_align
+        windows = [pcm[i : i + size] for i in range(0, len(pcm) - size + 1, size)]
+        return min((dbfs(w) for w in windows), default=-120.0)
 
     def _setup_routes(self):
         """Setup FastAPI routes."""
@@ -243,8 +259,11 @@ class WAVStreamingServer:
 
         @self.app.get("/level")
         async def level():
-            """Signal level of the last second of captured audio."""
-            return {"dbfs": round(await asyncio.to_thread(self.level_dbfs), 1)}
+            """Level of the last second, and the quietest 250 ms of the last 5 s."""
+            level, floor = await asyncio.gather(
+                asyncio.to_thread(self.level_dbfs), asyncio.to_thread(self.floor_dbfs)
+            )
+            return {"dbfs": round(level, 1), "floor_dbfs": round(floor, 1)}
 
         @self.app.get("/snippet.wav")
         async def snippet():

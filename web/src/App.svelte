@@ -176,7 +176,7 @@
 			const min = Math.floor(status.silent_for / 60);
 			return `No sound for ${min ? `${min} min` : `${status.silent_for} s`}. Stops after ${status.silence_minutes} min.`;
 		}
-		return status?.recognizing ? "Identifying the song" : "The song name appears within a minute.";
+		return status?.recognizing ? "Identifying the song" : "The song name appears in a few seconds.";
 	});
 
 	const autoStopNote = $derived(

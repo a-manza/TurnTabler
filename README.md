@@ -104,13 +104,13 @@ turntabler test full --duration 1800
 - **Start / Stop**: runs `turntabler stream --sonos-ip <group coordinator>` as a child process, and stops it with SIGINT so Sonos is stopped and the USB device released.
 - **Play on**: choose the Sonos group from discovered speakers.
 - **Volume / mute**: group volume, applied to the coordinator.
-- **Now playing**: every minute, and whenever sound returns after a gap between tracks, the last 10 s of audio go to Shazam (via `shazamio`).
+- **Now playing**: every `TT_RECOGNIZE_SECONDS` (default 20), and 10 s after a gap between tracks (the quietest 250 ms of the last 5 s dips below `TT_SILENCE_DBFS`), the last 10 s of audio go to Shazam (via `shazamio`).
 - **Auto-stop** in three cases:
-  - after `TT_SILENCE_MINUTES` (default 10) below `TT_SILENCE_DBFS` (default -50)
+  - after `TT_SILENCE_MINUTES` (default 10) below `TT_SILENCE_DBFS` (default -38)
   - when the Sonos group switches to another source; the other source keeps playing
   - when the controller shuts down
 
-Environment knobs: `TT_SILENCE_DBFS`, `TT_SILENCE_MINUTES`, `TT_STREAM_ARGS` (extra `turntabler stream` args, e.g. `--device ...`), `TT_STREAM_PORT` (default 5901).
+Environment knobs: `TT_SILENCE_DBFS`, `TT_SILENCE_MINUTES`, `TT_RECOGNIZE_SECONDS`, `TT_STREAM_ARGS` (extra `turntabler stream` args, e.g. `--device ...`), `TT_STREAM_PORT` (default 5901).
 
 UI development (Svelte 5 + Tailwind v4 + shadcn-svelte):
 

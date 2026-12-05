@@ -118,7 +118,7 @@ def running(monkeypatch):
     sonos_ours = [True]
 
     def handler(request):
-        return httpx.Response(200, json={"dbfs": levels[0]})
+        return httpx.Response(200, json={"dbfs": levels[0], "floor_dbfs": levels[1]})
 
     async def fake_recognize():
         recognized.append(time.monotonic())
@@ -133,8 +133,8 @@ def running(monkeypatch):
     web.ctl.speaker = {"ip": "10.0.0.2", "name": "Living Room"}
     web.ctl.started_at = 0.0
 
-    async def step(now, dbfs):
-        levels[:] = [dbfs]
+    async def step(now, dbfs, floor=None):
+        levels[:] = [dbfs, dbfs if floor is None else floor]
         await web.tick(now)
         if web.ctl.recognize_task:
             await web.ctl.recognize_task
@@ -168,12 +168,22 @@ def test_new_track_after_gap_triggers_recognition(running):
         await step(1, -20)
         await step(6, -20)  # within RECOGNIZE_EVERY: no new lookup
         assert len(recognized) == 1
-        await step(11, -60)  # gap between tracks
-        await step(16, -18)  # next track starts
+        await step(8, -18, floor=-55)  # a 250 ms dip: gap between tracks
+        await step(13, -18, floor=-55)  # same gap still in view: no re-schedule
+        assert len(recognized) == 1  # snippet still holds the gap
+        await step(8 + web.RECENT_SECONDS, -18)  # snippet is all new track
         assert len(recognized) == 2
-        assert web.ctl.silent_since is None
 
     asyncio.run(scenario())
+
+
+def test_floor_catches_short_gap():
+    fmt = AudioFormat()
+    tone = SyntheticAudioSource(fmt, amplitude=0.5).read_chunk(fmt.sample_rate * 2)
+    gap = b"\x00" * (fmt.byte_rate // 4)
+    server = run_producer([tone, gap, tone])
+    assert server.level_dbfs(1.0) == pytest.approx(-9.03, abs=0.05)  # 1 s avg misses it
+    assert server.floor_dbfs(5.0) == -120.0
 
 
 def test_sonos_switching_source_stops_without_stopping_sonos(running):

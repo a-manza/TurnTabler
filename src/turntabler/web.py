@@ -31,6 +31,8 @@ from pydantic import BaseModel, Field
 from shazamio import Shazam
 from soco.exceptions import SoCoException
 
+from turntabler.streaming_wav import RECENT_SECONDS
+
 logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)  # Polls every few seconds
 
@@ -38,16 +40,20 @@ STREAM_PORT = int(os.environ.get("TT_STREAM_PORT", "5901"))
 # Extra `turntabler stream` args, e.g. "--device hw:CARD=CODEC,DEV=0" or "--synthetic".
 STREAM_ARGS = shlex.split(os.environ.get("TT_STREAM_ARGS", ""))
 # ponytail: silence threshold is a calibration knob; vinyl surface noise and
-# interface gain vary, so tune it against the level meter in the UI.
-SILENCE_DBFS = float(os.environ.get("TT_SILENCE_DBFS", "-50"))
+# interface gain vary, so tune it against the level meter in the UI. Measured on
+# a UCA222-class interface: music never below -34, track gaps -39 to -49,
+# needle up -86. Used both for auto-stop (1 s average) and for spotting gaps
+# between tracks (quietest 250 ms of the last 5 s).
+SILENCE_DBFS = float(os.environ.get("TT_SILENCE_DBFS", "-38"))
 SILENCE_MINUTES = float(os.environ.get("TT_SILENCE_MINUTES", "10"))
 WEB_DIST = Path(
     os.environ.get("TT_WEB_DIST", Path(__file__).resolve().parents[2] / "web" / "dist")
 )
 
 TICK_SECONDS = 5
-RECOGNIZE_EVERY = 60  # Seconds between lookups while a match holds
-RETRY_NO_MATCH = 15  # Seconds before retrying when Shazam found nothing
+# Seconds between lookups while a match holds: the worst-case lag on a song change.
+RECOGNIZE_EVERY = float(os.environ.get("TT_RECOGNIZE_SECONDS", "20"))
+RETRY_NO_MATCH = 10  # Seconds before retrying when Shazam found nothing
 TRACK_GAP_SECONDS = 20  # Silence this long clears now-playing (side flip, lifted arm)
 STARTUP_GRACE = 30  # Seconds before Sonos is expected to be playing our stream
 FOREIGN_TICKS = 3  # Consecutive ticks Sonos plays something else before we stop
@@ -68,6 +74,7 @@ class Controller:
     next_recognize_at: float = 0.0
     recognize_task: asyncio.Task | None = None
     foreign_ticks: int = 0
+    gap_pending: bool = False  # A lookup is scheduled for after a track gap
     stop_reason: str | None = None
     speakers: list[dict] = field(default_factory=list)
     shazam: Shazam | None = None
@@ -148,6 +155,7 @@ def start_stream(speaker: dict) -> None:
     ctl.started_at = time.monotonic()
     ctl.level = ctl.silent_since = ctl.now_playing = ctl.stop_reason = None
     ctl.next_recognize_at = 0.0
+    ctl.gap_pending = False
     ctl.foreign_ticks = 0
 
 
@@ -183,6 +191,8 @@ async def recognize() -> None:
     if not ctl.running:
         return
     if match:
+        if match["title"] != (ctl.now_playing or {}).get("title"):
+            logger.info("Now playing: %s by %s", match["title"], match["artist"])
         ctl.now_playing = match
     ctl.next_recognize_at = time.monotonic() + (
         RECOGNIZE_EVERY if match else RETRY_NO_MATCH
@@ -200,7 +210,8 @@ async def tick(now: float) -> None:
 
     try:
         resp = await ctl.http.get(f"http://127.0.0.1:{STREAM_PORT}/level")
-        ctl.level = resp.json()["dbfs"]
+        data = resp.json()
+        ctl.level, floor = data["dbfs"], data["floor_dbfs"]
     except (httpx.HTTPError, ValueError, KeyError):
         return  # Child still starting up
 
@@ -226,11 +237,15 @@ async def tick(now: float) -> None:
             ctl.now_playing = None
         return
 
-    if ctl.silent_since is not None:
-        ctl.next_recognize_at = 0.0  # Sound after a gap: likely a new track
     ctl.silent_since = None
+    if floor < SILENCE_DBFS and not ctl.gap_pending:
+        # Sound after a gap: likely a new track. Look it up once the snippet
+        # holds only new audio, not the previous song's tail and the gap.
+        ctl.next_recognize_at = now + RECENT_SECONDS
+        ctl.gap_pending = True
     idle = ctl.recognize_task is None or ctl.recognize_task.done()
     if now >= ctl.next_recognize_at and idle:
+        ctl.gap_pending = False
         ctl.recognize_task = asyncio.create_task(recognize())
 
 
